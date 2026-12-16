@@ -1,6 +1,7 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import api from '@/api/client'
+import { initials } from '@/utils/format'
 
 const props = defineProps({
   taskId: { type: Number, required: true },
@@ -58,7 +59,7 @@ async function save() {
   } catch (e) {
     errors.value = e.response?.data?.errors ?? {}
     if (!Object.keys(errors.value).length) {
-      error.value = 'Speichern fehlgeschlagen.'
+      error.value = 'Die Änderungen konnten nicht gespeichert werden.'
     }
   } finally {
     saving.value = false
@@ -90,38 +91,44 @@ function formatDate(value) {
   return new Date(value).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-onMounted(load)
+function onKeydown(event) {
+  if (event.key === 'Escape') emit('close')
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  load()
+})
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div
-    class="fixed inset-0 z-10 flex items-start justify-center overflow-y-auto bg-black/40 p-4"
-    @click.self="emit('close')"
-  >
-    <div class="mt-10 w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
-      <p v-if="loading" class="text-slate-500">Lade …</p>
+  <div class="fixed inset-0 z-10 overflow-y-auto bg-ink/40 p-4" @click.self="emit('close')">
+    <div role="dialog" aria-modal="true" aria-label="Aufgabe bearbeiten"
+      class="modal-enter mx-auto mt-10 w-full max-w-xl rounded-xl bg-surface p-6 shadow-xl">
+      <p v-if="loading" class="text-muted">Lade …</p>
 
       <template v-else-if="task">
-        <p v-if="error" class="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</p>
+        <p v-if="error" class="mb-3 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{{ error }}</p>
 
         <form class="space-y-4" @submit.prevent="save">
           <div>
-            <input v-model="form.title" type="text" required maxlength="255"
-              class="w-full rounded-md border border-slate-300 px-3 py-2 text-lg font-semibold" />
-            <p v-if="errors.title" class="mt-1 text-sm text-red-600">{{ errors.title[0] }}</p>
+            <label class="sr-only" for="task-title">Titel</label>
+            <input id="task-title" v-model="form.title" type="text" required maxlength="255"
+              class="field font-display text-xl font-semibold" />
+            <p v-if="errors.title" class="mt-1 text-sm text-danger">{{ errors.title[0] }}</p>
           </div>
 
           <div>
-            <label class="mb-1 block text-sm font-medium">Beschreibung</label>
-            <textarea v-model="form.description" rows="4"
-              class="w-full rounded-md border border-slate-300 px-3 py-2"></textarea>
-            <p v-if="errors.description" class="mt-1 text-sm text-red-600">{{ errors.description[0] }}</p>
+            <label class="mb-1 block text-sm font-medium text-muted" for="task-description">Beschreibung</label>
+            <textarea id="task-description" v-model="form.description" rows="4" class="field"></textarea>
+            <p v-if="errors.description" class="mt-1 text-sm text-danger">{{ errors.description[0] }}</p>
           </div>
 
-          <div class="grid grid-cols-3 gap-3">
+          <div class="grid gap-3 sm:grid-cols-3">
             <div>
-              <label class="mb-1 block text-sm font-medium">Priorität</label>
-              <select v-model="form.priority" class="w-full rounded-md border border-slate-300 px-2 py-2">
+              <label class="mb-1 block text-sm font-medium text-muted" for="task-priority">Priorität</label>
+              <select id="task-priority" v-model="form.priority" class="field">
                 <option value="low">Niedrig</option>
                 <option value="medium">Mittel</option>
                 <option value="high">Hoch</option>
@@ -129,68 +136,62 @@ onMounted(load)
             </div>
 
             <div>
-              <label class="mb-1 block text-sm font-medium">Fällig am</label>
-              <input v-model="form.due_date" type="date"
-                class="w-full rounded-md border border-slate-300 px-2 py-2" />
-              <p v-if="errors.due_date" class="mt-1 text-sm text-red-600">{{ errors.due_date[0] }}</p>
+              <label class="mb-1 block text-sm font-medium text-muted" for="task-due">Fällig am</label>
+              <input id="task-due" v-model="form.due_date" type="date" class="field" />
+              <p v-if="errors.due_date" class="mt-1 text-sm text-danger">{{ errors.due_date[0] }}</p>
             </div>
 
             <div>
-              <label class="mb-1 block text-sm font-medium">Zugewiesen an</label>
-              <select v-model="form.assignee_id" class="w-full rounded-md border border-slate-300 px-2 py-2">
+              <label class="mb-1 block text-sm font-medium text-muted" for="task-assignee">Zugewiesen an</label>
+              <select id="task-assignee" v-model="form.assignee_id" class="field">
                 <option value="">Niemand</option>
-                <option v-for="member in members" :key="member.id" :value="member.id">
-                  {{ member.name }}
-                </option>
+                <option v-for="member in members" :key="member.id" :value="member.id">{{ member.name }}</option>
               </select>
-              <p v-if="errors.assignee_id" class="mt-1 text-sm text-red-600">{{ errors.assignee_id[0] }}</p>
+              <p v-if="errors.assignee_id" class="mt-1 text-sm text-danger">{{ errors.assignee_id[0] }}</p>
             </div>
           </div>
 
           <div class="flex justify-end gap-2">
-            <button type="button" class="rounded-md px-4 py-2 text-slate-600 hover:bg-slate-100"
-              @click="emit('close')">
-              Abbrechen
-            </button>
-            <button type="submit" :disabled="saving"
-              class="rounded-md bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-              {{ saving ? 'Speichere …' : 'Speichern' }}
+            <button type="button" class="btn btn-quiet" @click="emit('close')">Abbrechen</button>
+            <button type="submit" :disabled="saving" class="btn btn-primary">
+              {{ saving ? 'Speichere …' : 'Änderungen speichern' }}
             </button>
           </div>
         </form>
 
-        <hr class="my-5 border-slate-200" />
+        <section class="mt-6 border-t border-line pt-5">
+          <h3 class="mb-3 font-display text-base font-semibold">Kommentare ({{ task.comments.length }})</h3>
 
-        <section>
-          <h3 class="mb-3 font-medium">Kommentare ({{ task.comments.length }})</h3>
-
-          <ul class="space-y-3">
-            <li v-for="comment in task.comments" :key="comment.id" class="rounded-md bg-slate-50 p-3 text-sm">
-              <div class="flex items-center justify-between text-xs text-slate-500">
-                <span>{{ comment.user?.name }} · {{ formatDate(comment.created_at) }}</span>
-                <button v-if="comment.user_id === currentUserId || isOwner"
-                  class="hover:text-red-600" @click="deleteComment(comment)">
-                  Löschen
-                </button>
+          <ul class="space-y-4">
+            <li v-for="comment in task.comments" :key="comment.id" class="flex gap-3 text-sm">
+              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-accent/10 text-xs font-semibold text-accent">
+                {{ initials(comment.user?.name) }}
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-baseline justify-between gap-2 text-xs text-muted">
+                  <span><span class="font-semibold text-ink">{{ comment.user?.name }}</span> am {{ formatDate(comment.created_at) }}</span>
+                  <button v-if="comment.user_id === currentUserId || isOwner" class="hover:text-danger"
+                    @click="deleteComment(comment)">
+                    Löschen
+                  </button>
+                </div>
+                <p class="mt-0.5 whitespace-pre-wrap">{{ comment.body }}</p>
               </div>
-              <p class="mt-1 whitespace-pre-wrap">{{ comment.body }}</p>
             </li>
           </ul>
 
-          <p v-if="!task.comments.length" class="text-sm text-slate-500">Noch keine Kommentare.</p>
+          <p v-if="!task.comments.length" class="text-sm text-muted">Noch keine Kommentare.</p>
 
-          <form class="mt-3 flex gap-2" @submit.prevent="addComment">
-            <input v-model="newComment" type="text" placeholder="Kommentar schreiben …" maxlength="2000"
-              class="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
-            <button type="submit"
-              class="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900">
-              Senden
-            </button>
+          <form class="mt-4 flex gap-2" @submit.prevent="addComment">
+            <label class="sr-only" for="new-comment">Kommentar</label>
+            <input id="new-comment" v-model="newComment" type="text" maxlength="2000"
+              placeholder="Kommentar schreiben" class="field" />
+            <button type="submit" class="btn btn-primary shrink-0">Senden</button>
           </form>
         </section>
       </template>
 
-      <p v-else class="text-red-600">{{ error }}</p>
+      <p v-else class="text-danger">{{ error }}</p>
     </div>
   </div>
 </template>
