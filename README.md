@@ -123,4 +123,3 @@ cd frontend && npm run lint && npm run build
 - [ ] Aktivitätsverlauf pro Aufgabe
 - [ ] Datei-Anhänge
 - [ ] Statistik-Dashboard
-- [ ] Deployment mit Live-Demo
