@@ -1,9 +1,12 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import api from '@/api/client'
+import TaskModal from '@/components/TaskModal.vue'
 
 const route = useRoute()
+const auth = useAuthStore()
 const projectId = route.params.id
 
 const columns = [
@@ -26,6 +29,12 @@ const error = ref('')
 const newTitles = reactive({ todo: '', in_progress: '', done: '' })
 const draggedId = ref(null)
 const dragOverStatus = ref(null)
+const selectedTaskId = ref(null)
+
+const inviteEmail = ref('')
+const inviteError = ref('')
+
+const isOwner = computed(() => project.value?.owner_id === auth.user?.id)
 
 const tasksByStatus = computed(() => {
   const groups = { todo: [], in_progress: [], done: [] }
@@ -43,15 +52,16 @@ async function loadTasks() {
   tasks.value = data
 }
 
+async function loadProject() {
+  const { data } = await api.get(`/projects/${projectId}`)
+  project.value = data
+}
+
 async function loadBoard() {
   loading.value = true
   error.value = ''
   try {
-    const [projectResponse] = await Promise.all([
-      api.get(`/projects/${projectId}`),
-      loadTasks(),
-    ])
-    project.value = projectResponse.data
+    await Promise.all([loadProject(), loadTasks()])
   } catch (e) {
     error.value =
       e.response?.status === 403
@@ -100,7 +110,6 @@ async function drop(status, targetId = null) {
   dragOverStatus.value = null
   if (!id) return
 
-  // Position = Index in der Zielspalte, ohne die verschobene Aufgabe selbst
   const others = tasksByStatus.value[status].filter((t) => t.id !== id)
   let position = others.length
   if (targetId && targetId !== id) {
@@ -114,6 +123,36 @@ async function drop(status, targetId = null) {
     error.value = 'Die Aufgabe konnte nicht verschoben werden.'
   }
   await loadTasks()
+}
+
+async function invite() {
+  inviteError.value = ''
+  try {
+    await api.post(`/projects/${projectId}/members`, { email: inviteEmail.value })
+    inviteEmail.value = ''
+    await loadProject()
+  } catch (e) {
+    inviteError.value =
+      e.response?.data?.errors?.email?.[0] ?? 'Einladen fehlgeschlagen.'
+  }
+}
+
+async function removeMember(member) {
+  if (!confirm(`${member.name} aus dem Projekt entfernen?`)) return
+  try {
+    await api.delete(`/projects/${projectId}/members/${member.id}`)
+    await Promise.all([loadProject(), loadTasks()])
+  } catch {
+    error.value = 'Das Mitglied konnte nicht entfernt werden.'
+  }
+}
+
+function formatDue(value) {
+  return new Date(value).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
+}
+
+function isOverdue(task) {
+  return task.due_date && task.status !== 'done' && new Date(task.due_date) < new Date(new Date().toDateString())
 }
 
 onMounted(loadBoard)
@@ -136,9 +175,30 @@ onMounted(loadBoard)
 
       <p v-if="project?.description" class="mb-4 text-slate-600">{{ project.description }}</p>
 
-      <p v-if="project?.members?.length" class="mb-6 text-sm text-slate-500">
-        Mitglieder: {{ project.members.map((m) => m.name).join(', ') }}
-      </p>
+      <section v-if="project" class="mb-6 rounded-lg border border-slate-200 bg-white p-3">
+        <h2 class="mb-2 text-sm font-semibold">Mitglieder</h2>
+        <ul class="flex flex-wrap gap-2 text-sm">
+          <li v-for="member in project.members" :key="member.id"
+            class="flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1">
+            {{ member.name }}
+            <span v-if="member.id === project.owner_id" class="text-xs text-slate-500">(Owner)</span>
+            <button v-else-if="isOwner" class="ml-1 text-slate-400 hover:text-red-600"
+              title="Entfernen" @click="removeMember(member)">
+              ✕
+            </button>
+          </li>
+        </ul>
+
+        <form v-if="isOwner" class="mt-3 flex gap-2" @submit.prevent="invite">
+          <input v-model="inviteEmail" type="email" required placeholder="E-Mail des Nutzers einladen"
+            class="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <button type="submit"
+            class="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900">
+            Einladen
+          </button>
+        </form>
+        <p v-if="inviteError" class="mt-1 text-sm text-red-600">{{ inviteError }}</p>
+      </section>
 
       <div v-if="project" class="grid gap-4 md:grid-cols-3">
         <section
@@ -169,18 +229,21 @@ onMounted(loadBoard)
               @drop.prevent.stop="drop(column.status, task.id)"
             >
               <div class="flex items-start justify-between gap-2">
-                <p class="text-sm font-medium">{{ task.title }}</p>
-                <button
-                  class="text-slate-400 hover:text-red-600"
-                  title="Aufgabe löschen"
-                  @click="deleteTask(task)"
-                >
+                <p class="cursor-pointer text-sm font-medium hover:text-indigo-600"
+                  @click="selectedTaskId = task.id">
+                  {{ task.title }}
+                </p>
+                <button class="text-slate-400 hover:text-red-600" title="Aufgabe löschen"
+                  @click="deleteTask(task)">
                   ✕
                 </button>
               </div>
-              <div class="mt-2 flex items-center gap-2 text-xs">
+              <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
                 <span class="rounded px-1.5 py-0.5" :class="priorityStyles[task.priority]">
                   {{ priorityLabels[task.priority] }}
+                </span>
+                <span v-if="task.due_date" :class="isOverdue(task) ? 'font-medium text-red-600' : 'text-slate-500'">
+                  📅 {{ formatDue(task.due_date) }}
                 </span>
                 <span v-if="task.assignee" class="text-slate-500">{{ task.assignee.name }}</span>
               </div>
@@ -199,5 +262,15 @@ onMounted(loadBoard)
         </section>
       </div>
     </template>
+
+    <TaskModal
+      v-if="selectedTaskId && project"
+      :task-id="selectedTaskId"
+      :members="project.members"
+      :current-user-id="auth.user.id"
+      :is-owner="isOwner"
+      @close="selectedTaskId = null"
+      @changed="loadTasks"
+    />
   </main>
 </template>
